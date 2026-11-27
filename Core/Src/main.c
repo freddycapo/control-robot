@@ -28,7 +28,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
-#include "mpu6050.h"
+#include "pasqualo-firmware/drivers/imu.h"
+#include "pasqualo-firmware/port/stm32/i2c_bus_stm32.h"
 
 /* USER CODE END Includes */
 
@@ -50,6 +51,15 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
+#define IMU_I2C_ADDR 0x68   /* 7-bit, AD0 low */
+
+static i2c_bus_t imu_bus;          /* must outlive imu (imu keeps a pointer to it) */
+static imu_t imu;
+
+/* Globals so they are easy to inspect in the debugger */
+static i2c_bus_status_t imu_init_status;
+static imu_sample_t imu_sample;
+static uint32_t imu_read_errors;
 
 /* USER CODE END PV */
 
@@ -105,22 +115,21 @@ int main(void)
   MX_TIM5_Init();
   MX_TIM10_Init();
   /* USER CODE BEGIN 2 */
-    
-  HAL_StatusTypeDef imu_connected = IMU_connect();
+  imu_bus = i2c_bus_stm32_make(&hi2c1);
+  imu_init_status = imu_init(&imu, &imu_bus, IMU_I2C_ADDR);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    struct IMU_sample imu;
-    if (imu_connected != HAL_OK || IMU_read(&imu) != HAL_OK){
-        printf("IMU Error!\r\n");
-    } else {
-        printf("A[%6d %6d %6d]  G[%6d %6d %6d]\r\n",
-               imu.ax, imu.ay, imu.az, imu.gx, imu.gy, imu.gz);
+    if (imu_init_status == I2C_BUS_OK) {
+      if (imu_read(&imu, &imu_sample) != I2C_BUS_OK) {
+        imu_read_errors++;
+      }
     }
-    HAL_Delay(100);
+    __NOP();   /* <-- breakpoint here: inspect imu_init_status, imu_sample, imu_read_errors */
+    HAL_Delay(5);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

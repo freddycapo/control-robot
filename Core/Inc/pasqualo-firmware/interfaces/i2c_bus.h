@@ -4,20 +4,24 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum i2c_bus_status_t{
+typedef enum {
     I2C_BUS_OK = 0,
     I2C_BUS_ERR,
     I2C_BUS_TIMEOUT,
-};
+} i2c_bus_status_t;
 
 
-struct i2c_bus_t{
+/*
+ * Generic I2C bus. addr is always the 7-bit address (e.g. 0x68),
+ * not shifted: any shift (HAL wants addr << 1) is done in the port adapter.
+ */
+typedef struct {
     void *ctx;
     i2c_bus_status_t (*mem_read)(void *ctx, uint8_t addr, uint8_t reg,
                                  uint8_t *buf, size_t len);
     i2c_bus_status_t (*mem_write)(void *ctx, uint8_t addr, uint8_t reg,
                                   const uint8_t *buf, size_t len);
-};
+} i2c_bus_t;
 
 
 
