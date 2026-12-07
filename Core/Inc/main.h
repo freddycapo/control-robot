@@ -57,6 +57,34 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define LED_Pin GPIO_PIN_13
+#define LED_GPIO_Port GPIOC
+#define TOF1_INT_Pin GPIO_PIN_4
+#define TOF1_INT_GPIO_Port GPIOA
+#define TOF1_INT_EXTI_IRQn EXTI4_IRQn
+#define TOF2_INT_Pin GPIO_PIN_5
+#define TOF2_INT_GPIO_Port GPIOA
+#define TOF2_INT_EXTI_IRQn EXTI9_5_IRQn
+#define M_IN4_Pin GPIO_PIN_0
+#define M_IN4_GPIO_Port GPIOB
+#define IMU_INT_Pin GPIO_PIN_12
+#define IMU_INT_GPIO_Port GPIOB
+#define IMU_INT_EXTI_IRQn EXTI15_10_IRQn
+#define TOF1_XSHUT_Pin GPIO_PIN_13
+#define TOF1_XSHUT_GPIO_Port GPIOB
+#define TOF2_XSHUT_Pin GPIO_PIN_14
+#define TOF2_XSHUT_GPIO_Port GPIOB
+#define TOF3_XSHUT_Pin GPIO_PIN_15
+#define TOF3_XSHUT_GPIO_Port GPIOB
+#define TOF3_INT_Pin GPIO_PIN_8
+#define TOF3_INT_GPIO_Port GPIOA
+#define TOF3_INT_EXTI_IRQn EXTI9_5_IRQn
+#define M_IN1_Pin GPIO_PIN_15
+#define M_IN1_GPIO_Port GPIOA
+#define M_IN2_Pin GPIO_PIN_4
+#define M_IN2_GPIO_Port GPIOB
+#define M_IN3_Pin GPIO_PIN_5
+#define M_IN3_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
