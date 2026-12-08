@@ -29,6 +29,9 @@
 /* USER CODE BEGIN Includes */
 
 #include "pasqualo-firmware/drivers/imu.h"
+#include "pasqualo-firmware/drivers/tof.h"
+
+#include "debug_cdc.h"    /* debug_printf: no-op unless built with -DDEBUG_CDC */
 #include "pasqualo-firmware/port/stm32/i2c_bus_stm32.h"
 
 #include "frame.h"        /* uart-lib: frame_encode, ImuMsg, MSG_ID_IMU */
@@ -70,6 +73,33 @@ static uint32_t imu_read_errors;
 static uint32_t tx_sent;
 static uint32_t tx_dropped;        /* previous DMA transfer still running */
 
+#define TOF_COUNT          3
+#define TOF_DEFAULT_ADDR   0x29    /* every VL53L0X boots here */
+#define TOF_FIRST_ADDR     0x30    /* TOF1 -> 0x30, TOF2 -> 0x31, TOF3 -> 0x32 */
+#define TOF_BOOT_MS        2       /* datasheet tBOOT max 1.2 ms */
+
+/* XSHUT pin of each sensor, same order as tofs[].
+ * The CubeMX labels TOF1/2/3 do NOT match the physical position (checked on
+ * the robot by covering each sensor): the mapping below is the real one. */
+static const struct {
+  GPIO_TypeDef *port;
+  uint16_t pin;
+} tof_xshut[TOF_COUNT] = {
+  { TOF2_XSHUT_GPIO_Port, TOF2_XSHUT_Pin },   /* [0] cliff SX  (PB14) */
+  { TOF3_XSHUT_GPIO_Port, TOF3_XSHUT_Pin },   /* [1] cliff DX  (PB15) */
+  { TOF1_XSHUT_GPIO_Port, TOF1_XSHUT_Pin },   /* [2] ostacolo, centrale (PB13) */
+};
+
+static i2c_bus_t tof_bus;          /* must outlive tofs[] (they keep a pointer to it) */
+static tof_t tofs[TOF_COUNT];
+
+/* Debugger: both must be I2C_BUS_OK (0) for every sensor */
+static i2c_bus_status_t tof_init_status[TOF_COUNT];
+static i2c_bus_status_t tof_addr_status[TOF_COUNT];
+static i2c_bus_status_t tof_start_status[TOF_COUNT];
+static i2c_bus_status_t tof_read_status[TOF_COUNT];
+static uint16_t tof_mm[TOF_COUNT];  /* last valid sample of each sensor */
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -80,6 +110,75 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+/*
+ * All VL53L0X boot at the same address (0x29): power them one at a time
+ * and move each one to its own address before powering the next.
+ * The new address is lost on power-off, so this runs at every boot.
+ */
+static void tofs_bring_up(void)
+{
+  /* 1. All off (MX_GPIO_Init already does it: repeated so this does not depend on it) */
+  for (int i = 0; i < TOF_COUNT; i++) {
+    HAL_GPIO_WritePin(tof_xshut[i].port, tof_xshut[i].pin, GPIO_PIN_RESET);
+  }
+  HAL_Delay(TOF_BOOT_MS);
+
+  for (int i = 0; i < TOF_COUNT; i++) {
+    /* 2. Power only this one: it is now the only device at 0x29 */
+    HAL_GPIO_WritePin(tof_xshut[i].port, tof_xshut[i].pin, GPIO_PIN_SET);
+    HAL_Delay(TOF_BOOT_MS);
+
+    /* 3. Check it is really there, at the default address */
+    tof_init_status[i] = tof_init(&tofs[i], &tof_bus, TOF_DEFAULT_ADDR, HAL_GetTick);
+    if (tof_init_status[i] != I2C_BUS_OK) {
+      /* Power it off again: left on at 0x29 it would clash with the next sensor */
+      HAL_GPIO_WritePin(tof_xshut[i].port, tof_xshut[i].pin, GPIO_PIN_RESET);
+      tof_addr_status[i] = I2C_BUS_ERR;   /* not attempted: do not leave it at 0 = OK */
+      tof_start_status[i] = I2C_BUS_ERR;
+      continue;
+    }
+
+    /* 4. Move it away from 0x29, freeing that address for the next sensor */
+    tof_addr_status[i] = tof_set_address(&tofs[i], (uint8_t)(TOF_FIRST_ADDR + i));
+    if (tof_addr_status[i] != I2C_BUS_OK) {
+      tof_start_status[i] = I2C_BUS_ERR;
+      continue;
+    }
+
+    /* 5. Start measuring: from now on tof_read_mm just picks up the samples */
+    tof_start_status[i] = tof_start_continuous(&tofs[i]);
+  }
+}
+
+/* Status codes: 0 = OK, 1 = ERR (NACK / wrong ID), 2 = TIMEOUT */
+static void tofs_debug_print(void)
+{
+  debug_printf("[%lu ms] TOF init=%d,%d,%d  set_addr=%d,%d,%d  addr=0x%02X,0x%02X,0x%02X  stop_var=0x%02X,0x%02X,0x%02X\r\n",
+               (unsigned long)HAL_GetTick(),
+               tof_init_status[0], tof_init_status[1], tof_init_status[2],
+               tof_addr_status[0], tof_addr_status[1], tof_addr_status[2],
+               tofs[0].addr, tofs[1].addr, tofs[2].addr,
+               tofs[0].stop_variable, tofs[1].stop_variable, tofs[2].stop_variable);
+  debug_printf("TOF start=%d,%d,%d  read=%d,%d,%d\r\n",
+               tof_start_status[0], tof_start_status[1], tof_start_status[2],
+               tof_read_status[0], tof_read_status[1], tof_read_status[2]);
+  debug_printf("  TOF1 cliff SX (0x%02X): %4u mm\r\n", tofs[0].addr, tof_mm[0]);
+  debug_printf("  TOF2 cliff DX (0x%02X): %4u mm\r\n", tofs[1].addr, tof_mm[1]);
+  debug_printf("  TOF3 ostacolo (0x%02X): %4u mm\r\n", tofs[2].addr, tof_mm[2]);
+}
+
+/* Poll every running sensor: one I2C read each when no sample is ready */
+static void tofs_poll(void)
+{
+  for (int i = 0; i < TOF_COUNT; i++) {
+    if (tof_start_status[i] != I2C_BUS_OK) {
+      continue;
+    }
+    bool fresh = false;
+    tof_read_status[i] = tof_read_mm(&tofs[i], &tof_mm[i], &fresh);
+  }
+}
 
 /* USER CODE END 0 */
 
@@ -127,9 +226,13 @@ int main(void)
   imu_bus = i2c_bus_stm32_make(&hi2c1);
   imu_init_status = imu_init(&imu, &imu_bus, IMU_I2C_ADDR);
 
+  tof_bus = i2c_bus_stm32_make(&hi2c2);
+  tofs_bring_up();
+
   HAL_TIM_Base_Start(&htim5);      /* free-running 1 MHz counter = µs timestamp */
 
   uint32_t next_tick = HAL_GetTick();
+  uint32_t next_debug = next_tick;
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -141,6 +244,13 @@ int main(void)
     }
     next_tick += IMU_PERIOD_MS;
 
+    /* Once a second, so it shows up even if the monitor is opened late */
+    if ((int32_t)(HAL_GetTick() - next_debug) >= 0) {
+      next_debug += 1000;
+      tofs_debug_print();
+    }
+
+    tofs_poll();
 
     if (imu_init_status != I2C_BUS_OK) {
       continue;   /* <-- breakpoint here if nothing arrives on the Pi */
