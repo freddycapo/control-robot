@@ -75,7 +75,7 @@ static uint32_t tx_dropped;        /* previous DMA transfer still running */
 
 #define TOF_COUNT          3
 #define TOF_DEFAULT_ADDR   0x29    /* every VL53L0X boots here */
-#define TOF_FIRST_ADDR     0x30    /* TOF1 -> 0x30, TOF2 -> 0x31, TOF3 -> 0x32 */
+#define TOF_FIRST_ADDR     0x30    /* tofs[0] -> 0x30, [1] -> 0x31, [2] -> 0x32 */
 #define TOF_BOOT_MS        2       /* datasheet tBOOT max 1.2 ms */
 
 /* XSHUT pin of each sensor, same order as tofs[].
@@ -85,9 +85,9 @@ static const struct {
   GPIO_TypeDef *port;
   uint16_t pin;
 } tof_xshut[TOF_COUNT] = {
-  { TOF2_XSHUT_GPIO_Port, TOF2_XSHUT_Pin },   /* [0] cliff SX  (PB14) */
-  { TOF3_XSHUT_GPIO_Port, TOF3_XSHUT_Pin },   /* [1] cliff DX  (PB15) */
-  { TOF1_XSHUT_GPIO_Port, TOF1_XSHUT_Pin },   /* [2] ostacolo, centrale (PB13) */
+  { TOF2_XSHUT_GPIO_Port, TOF2_XSHUT_Pin },   /* [0] left   (PB14) */
+  { TOF1_XSHUT_GPIO_Port, TOF1_XSHUT_Pin },   /* [1] front  (PB13) */
+  { TOF3_XSHUT_GPIO_Port, TOF3_XSHUT_Pin },   /* [2] right  (PB15) */
 };
 
 static i2c_bus_t tof_bus;          /* must outlive tofs[] (they keep a pointer to it) */
@@ -130,7 +130,7 @@ static void tofs_bring_up(void)
     HAL_Delay(TOF_BOOT_MS);
 
     /* 3. Check it is really there, at the default address */
-    tof_init_status[i] = tof_init(&tofs[i], &tof_bus, TOF_DEFAULT_ADDR, HAL_GetTick);
+    tof_init_status[i] = tof_init(&tofs[i], &tof_bus, TOF_DEFAULT_ADDR, HAL_GetTick, HAL_Delay);
     if (tof_init_status[i] != I2C_BUS_OK) {
       /* Power it off again: left on at 0x29 it would clash with the next sensor */
       HAL_GPIO_WritePin(tof_xshut[i].port, tof_xshut[i].pin, GPIO_PIN_RESET);
@@ -154,18 +154,18 @@ static void tofs_bring_up(void)
 /* Status codes: 0 = OK, 1 = ERR (NACK / wrong ID), 2 = TIMEOUT */
 static void tofs_debug_print(void)
 {
-  debug_printf("[%lu ms] TOF init=%d,%d,%d  set_addr=%d,%d,%d  addr=0x%02X,0x%02X,0x%02X  stop_var=0x%02X,0x%02X,0x%02X\r\n",
+  debug_printf("[%lu ms] TOF init=%d,%d,%d  set_addr=%d,%d,%d  addr=0x%02X,0x%02X,0x%02X  api_err=%d,%d,%d\r\n",
                (unsigned long)HAL_GetTick(),
                tof_init_status[0], tof_init_status[1], tof_init_status[2],
                tof_addr_status[0], tof_addr_status[1], tof_addr_status[2],
-               tofs[0].addr, tofs[1].addr, tofs[2].addr,
-               tofs[0].stop_variable, tofs[1].stop_variable, tofs[2].stop_variable);
+               tofs[0].st.I2cDevAddr, tofs[1].st.I2cDevAddr, tofs[2].st.I2cDevAddr,
+               tofs[0].last_error, tofs[1].last_error, tofs[2].last_error);
   debug_printf("TOF start=%d,%d,%d  read=%d,%d,%d\r\n",
                tof_start_status[0], tof_start_status[1], tof_start_status[2],
                tof_read_status[0], tof_read_status[1], tof_read_status[2]);
-  debug_printf("  TOF1 cliff SX (0x%02X): %4u mm\r\n", tofs[0].addr, tof_mm[0]);
-  debug_printf("  TOF2 cliff DX (0x%02X): %4u mm\r\n", tofs[1].addr, tof_mm[1]);
-  debug_printf("  TOF3 ostacolo (0x%02X): %4u mm\r\n", tofs[2].addr, tof_mm[2]);
+  debug_printf("  left  (0x%02X): %4u mm\r\n", tofs[0].st.I2cDevAddr, tof_mm[0]);
+  debug_printf("  front (0x%02X): %4u mm\r\n", tofs[1].st.I2cDevAddr, tof_mm[1]);
+  debug_printf("  right (0x%02X): %4u mm\r\n", tofs[2].st.I2cDevAddr, tof_mm[2]);
 }
 
 /* Poll every running sensor: one I2C read each when no sample is ready */
