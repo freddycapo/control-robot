@@ -28,10 +28,12 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#ifndef MOTOR_CALIBRATION
 #include "pasqualo-firmware/drivers/imu.h"
 #include "pasqualo-firmware/port/stm32/i2c_bus_stm32.h"
 
 #include "frame.h"        /* uart-lib: frame_encode, ImuMsg, MSG_ID_IMU */
+#endif
 
 /* USER CODE END Includes */
 
@@ -53,6 +55,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
+#ifndef MOTOR_CALIBRATION
 #define IMU_I2C_ADDR    0x68   /* 7-bit, AD0 low */
 #define IMU_PERIOD_MS   5      /* 200 Hz */
 
@@ -69,6 +72,7 @@ static imu_sample_t imu_sample;
 static uint32_t imu_read_errors;
 static uint32_t tx_sent;
 static uint32_t tx_dropped;        /* previous DMA transfer still running */
+#endif
 
 /* USER CODE END PV */
 
@@ -87,6 +91,7 @@ void SystemClock_Config(void);
   * @brief  The application entry point.
   * @retval int
   */
+#ifndef MOTOR_CALIBRATION
 int main(void)
 {
 
@@ -173,6 +178,7 @@ int main(void)
   }
   /* USER CODE END 3 */
 }
+#endif
 
 /**
   * @brief System Clock Configuration
